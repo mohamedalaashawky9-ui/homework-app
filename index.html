@@ -34,6 +34,11 @@ nav a.on{color:var(--pri);font-weight:700}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(90px + env(safe-area-inset-bottom,0px));background:var(--tx);color:var(--bg);padding:12px;border-radius:12px;text-align:center;display:none;z-index:20}
 #dlg{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;z-index:30;padding:20px}
 #dlg div{background:var(--card);border-radius:14px;padding:18px;width:100%;max-width:340px}
+#reels{height:calc(100dvh - 150px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));overflow-y:auto;scroll-snap-type:y mandatory;border-radius:12px}
+.reel{height:100%;scroll-snap-align:start;display:flex;flex-direction:column;background:#000;border-radius:12px;margin-bottom:8px;overflow:hidden}
+.reel iframe,.reel video{flex:1;width:100%;border:0;min-height:0;object-fit:contain}
+.rt{color:#fff;padding:10px;font-size:14px}
+#dlgMsg{white-space:pre-line}
 #dlg .r{display:flex;gap:10px}#dlg button{margin:0}
 </style>
 </head>
@@ -41,13 +46,14 @@ nav a.on{color:var(--pri);font-weight:700}
 <main id="app"></main>
 <nav id="nav"></nav>
 <div id="toast"></div>
-<div id="dlg"><div><p id="dlgMsg"></p><div class="r"><button class="pri" id="dlgYes">نعم</button><button id="dlgNo">إلغاء</button></div></div></div>
+<div id="dlg"><div><p id="dlgMsg"></p><input id="dlgIn" style="display:none" placeholder="الكود أو الرقم السري"><div class="r"><button class="pri" id="dlgYes">نعم</button><button id="dlgNo">إلغاء</button></div></div></div>
 <script>
 const KEY='kidapp';
 let tt;function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',2500)}
-function ask(m,fn){const d=document.getElementById('dlg');document.getElementById('dlgMsg').textContent=m;d.style.display='flex';document.getElementById('dlgYes').onclick=()=>{d.style.display='none';fn()};document.getElementById('dlgNo').onclick=()=>d.style.display='none'}
+function ask(m,fn,inp){const d=document.getElementById('dlg'),i=document.getElementById('dlgIn');document.getElementById('dlgMsg').textContent=m;i.style.display=inp?'block':'none';i.value='';d.style.display='flex';document.getElementById('dlgYes').onclick=()=>{d.style.display='none';fn(i.value)};document.getElementById('dlgNo').onclick=()=>d.style.display='none'}
 let S={subjects:[{id:1,name:'الرياضيات',e:'🔢'},{id:2,name:'العلوم',e:'🔬'},{id:3,name:'اللغة العربية',e:'📖'}],hw:[],vids:[]};
 try{const r=localStorage.getItem(KEY);if(r)S=JSON.parse(r)}catch(e){}
+S.unlocked=S.unlocked||[];
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const uid=()=>Date.now()*1000+Math.floor(Math.random()*1000);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -55,7 +61,48 @@ const v=id=>document.getElementById(id).value.trim();
 const subj=id=>S.subjects.find(s=>s.id==id);
 const subName=id=>{const s=subj(id);return s?s.e+' '+esc(s.name):'—'};
 const today=()=>new Date().toISOString().slice(0,10);
-const TABS=[['home','🏠','الرئيسية'],['add','➕','إضافة واجب'],['subjects','📚','المواد'],['videos','🎬','الفيديوهات']];
+/* ===== الكورسات: عدّل هنا ===== */
+const PIN_HASH='03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4'; // الرقم السري لولي الأمر (الحالي: 1234)
+const COURSES=[
+ {id:'c1',title:'كورس تجريبي',price:'100 جنيه',desc:'وصف قصير للكورس',codeHash:'302bee68cadc97279e72e2e91268a2b9f27c3de79a817d9c9086e1f66c417b21', // كود الفتح الحالي: MATH100
+  lessons:[{t:'الدرس الأول',u:'https://example.com'},{t:'الدرس الثاني',u:'https://example.com'}]}
+];
+async function sha(x){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x.trim().toLowerCase()));return [...new Uint8Array(b)].map(n=>n.toString(16).padStart(2,'0')).join('')}
+const isOpen=id=>S.owner||S.unlocked.includes(id);
+function ownerBtn(){return S.owner?`<p><button onclick="ownerOff()">🔒 الخروج من وضع المالك</button></p>`:`<p><button class="x mut" onclick="ownerOn()">🔑 دخول المالك</button></p>`}
+function ownerOn(){ask('اكتب الرقم السري لولي الأمر',async v=>{try{if(await sha(v)===PIN_HASH){S.owner=true;save();render();toast('وضع المالك مفعّل ✅')}else toast('الرقم غير صحيح')}catch(e){toast('حدث خطأ')}},true)}
+function ownerOff(){S.owner=false;save();render()}
+let openC=null;
+function unlock(id,cb){
+  const c=COURSES.find(x=>x.id==id);
+  if(isOpen(id)){cb();return}
+  ask('الكورس مغلق 🔒\nالسعر: '+c.price+'\nبعد الدفع هتستلم كود لفتحه، أو ولي الأمر يدخل الرقم السري.',async v=>{
+    try{const h=await sha(v);
+      if(h===c.codeHash||h===PIN_HASH){S.unlocked.push(id);save();toast('تم الفتح ✅');cb()}
+      else toast('الكود غير صحيح')}catch(e){toast('حدث خطأ، حاول مرة أخرى')}
+  },true);
+}
+function openCourse(id){unlock(id,()=>{openC=id;render()})}
+/* الريلز بتتحمّل من ملف reels.txt (سطر لكل ريل: العنوان | الرابط) */
+let REELS=[];
+const parseReels=t=>t.split('\n').map(l=>l.trim()).filter(l=>l&&!l.startsWith('#')).map(l=>{const i=l.lastIndexOf('|');return i<0?{t:'',u:l}:{t:l.slice(0,i).trim(),u:l.slice(i+1).trim()}}).filter(r=>r.u);
+const ytId=u=>{const m=u.match(/(?:shorts\/|v=|youtu\.be\/|embed\/)([\w-]{11})/);return m?m[1]:null};
+async function loadReels(){
+  try{const r=await fetch('reels.txt?t='+Date.now(),{cache:'no-store'});
+    if(r.ok){REELS=parseReels(await r.text());try{localStorage.setItem('kidreels',JSON.stringify(REELS))}catch(e){}}}
+  catch(e){try{const x=JSON.parse(localStorage.getItem('kidreels')||'null');if(Array.isArray(x))REELS=x}catch(e2){}}
+  if((location.hash||'#home')==='#reels')render();
+}
+function setupReels(){
+  const c=document.getElementById('reels');if(!c)return;
+  const io=new IntersectionObserver(es=>es.forEach(e=>{
+    const el=e.target.querySelector('iframe,video');if(!el)return;
+    if(e.isIntersecting){if(!el.getAttribute('src'))el.src=el.dataset.src;if(el.tagName==='VIDEO')el.play().catch(()=>{})}
+    else{if(el.tagName==='VIDEO')el.pause();else el.removeAttribute('src')}
+  }),{root:c,threshold:.7});
+  c.querySelectorAll('.reel').forEach(r=>io.observe(r));
+}
+const TABS=[['home','🏠','الرئيسية'],['add','➕','إضافة'],['subjects','📚','المواد'],['courses','🎓','الكورسات'],['reels','🎞️','ريلز'],['videos','🎬','الفيديوهات']];
 
 function subOpts(){return S.subjects.map(s=>`<option value="${s.id}">${s.e} ${esc(s.name)}</option>`).join('')}
 
@@ -65,7 +112,7 @@ function hwItem(h){
     <input type="checkbox" ${h.done?'checked':''} onchange="toggle(${h.id})">
     <div class="grow"><div class="t">${esc(h.title)}</div>
     <div class="mut">${subName(h.sub)}${h.due?` · <span class="${late?'bad':''}">${h.due}${late?' (متأخر)':''}</span>`:''}</div></div>
-    <button class="x" onclick="delHw(${h.id})">🗑️</button></div>`;
+    ${S.owner?`<button class="x" onclick="delHw(${h.id})">🗑️</button>`:''}</div>`;
 }
 
 const views={
@@ -75,7 +122,7 @@ const views={
     return `<h1>أهلاً يا بطل 👋</h1>
     <div class="stats"><div><b>${p.length}</b>واجبات متبقية</div><div><b>${d.length}</b>تم إنجازها</div></div>
     ${p.length?p.map(hwItem).join(''):'<p class="mut">لا توجد واجبات 🎉 اضغط على "إضافة واجب".</p>'}
-    ${d.length?`<h3>تم إنجازه ✅</h3>${d.map(hwItem).join('')}`:''}`;
+    ${d.length?`<h3>تم إنجازه ✅</h3>${d.map(hwItem).join('')}`:''}`+ownerBtn();
   },
   add(){
     return `<h1>إضافة واجب</h1>
@@ -87,15 +134,24 @@ const views={
   subjects(){
     return `<h1>المواد</h1>
     ${S.subjects.map(s=>{const n=S.hw.filter(h=>h.sub==s.id&&!h.done).length;
-      return `<div class="card"><span style="font-size:26px">${s.e}</span><div class="grow"><div>${esc(s.name)}</div><div class="mut">${n} واجب متبقي</div></div><button class="x" onclick="delSub(${s.id})">🗑️</button></div>`}).join('')}
+      return `<div class="card"><span style="font-size:26px">${s.e}</span><div class="grow"><div>${esc(s.name)}</div><div class="mut">${n} واجب متبقي</div></div>${S.owner?`<button class="x" onclick="delSub(${s.id})">🗑️</button>`:''}</div>`}).join('')}
     <h3>مادة جديدة</h3>
     <input id="sName" placeholder="اسم المادة">
     <input id="sEmoji" placeholder="رمز (مثال: 🎨)" maxlength="4">
     <button class="pri" onclick="addSub()">إضافة مادة</button>`;
   },
+  courses(){
+    if(openC){const c=COURSES.find(x=>x.id==openC);
+      return `<button class="x" onclick="openC=null;render()">→ رجوع</button><h1>${esc(c.title)}</h1>`+c.lessons.map((l,i)=>`<div class="card"><span>▶️</span><div class="grow"><a href="${esc(l.u)}" target="_blank" rel="noopener noreferrer" style="color:var(--pri)">${i+1}. ${esc(l.t)}</a></div></div>`).join('')}
+    return `<h1>الكورسات</h1>`+COURSES.map(c=>`<div class="card" onclick="openCourse('${c.id}')"><span style="font-size:26px">${isOpen(c.id)?'🔓':'🔒'}</span><div class="grow"><div>${esc(c.title)}</div><div class="mut">${esc(c.desc)}${isOpen(c.id)?'':' · '+esc(c.price)}</div></div></div>`).join('')+ownerBtn()},
+  reels(){
+    return `<h1>ريلز 🎞️</h1>`+(REELS.length?`<div id="reels">`+REELS.map(r=>{
+      const y=ytId(r.u);
+      const pl=y?`<iframe data-src="https://www.youtube-nocookie.com/embed/${y}?autoplay=1&mute=1&loop=1&playlist=${y}&playsinline=1&rel=0" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>`:`<video data-src="${esc(r.u)}" controls playsinline loop muted preload="none"></video>`;
+      return `<div class="reel">${pl}<div class="rt">${esc(r.t)}</div></div>`}).join('')+`</div>`:'<p class="mut">لا توجد ريلز حالياً.</p>')},
   videos(){
     return `<h1>الفيديوهات</h1>
-    ${S.vids.length?S.vids.map(x=>`<div class="card"><span style="font-size:26px">▶️</span><div class="grow"><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--pri)">${esc(x.title)}</a><div class="mut">${subName(x.sub)}</div></div><button class="x" onclick="delVid(${x.id})">🗑️</button></div>`).join(''):'<p class="mut">لم تتم إضافة فيديوهات بعد.</p>'}
+    ${S.vids.length?S.vids.map(x=>`<div class="card"><span style="font-size:26px">▶️</span><div class="grow"><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--pri)">${esc(x.title)}</a><div class="mut">${subName(x.sub)}</div></div>${S.owner?`<button class="x" onclick="delVid(${x.id})">🗑️</button>`:''}</div>`).join(''):'<p class="mut">لم تتم إضافة فيديوهات بعد.</p>'}
     <h3>فيديو جديد</h3>
     <input id="vTitle" placeholder="عنوان الفيديو">
     <input id="vUrl" type="url" placeholder="رابط الفيديو" dir="ltr">
@@ -107,13 +163,13 @@ const views={
 function render(){
   const t=(location.hash||'#home').slice(1);
   const cur=views[t]?t:'home';
-  document.getElementById('app').innerHTML=views[cur]();
+  document.getElementById('app').innerHTML=views[cur]();setupReels();
   document.getElementById('nav').innerHTML=TABS.map(([k,i,l])=>`<a href="#${k}" class="${k==cur?'on':''}"><span>${i}</span>${l}</a>`).join('');
 }
 const go=t=>{location.hash=t;render()};
 
 function toggle(id){const h=S.hw.find(x=>x.id==id);if(h){h.done=!h.done;save();render()}}
-function delHw(id){S.hw=S.hw.filter(x=>x.id!=id);save();render()}
+function delHw(id){if(!S.owner)return;S.hw=S.hw.filter(x=>x.id!=id);save();render()}
 function addHw(){
   const title=v('hTitle');if(!title)return toast('اكتب عنوان الواجب');
   if(!S.subjects.length)return toast('أضف مادة أولاً');
@@ -123,7 +179,7 @@ function addSub(){
   const name=v('sName');if(!name)return toast('اكتب اسم المادة');
   S.subjects.push({id:uid(),name,e:v('sEmoji')||'📘'});save();render();
 }
-function delSub(id){ask('حذف المادة؟',()=>{S.subjects=S.subjects.filter(x=>x.id!=id);save();render()})}
+function delSub(id){if(!S.owner)return;ask('حذف المادة؟',()=>{S.subjects=S.subjects.filter(x=>x.id!=id);save();render()})}
 function addVid(){
   const title=v('vTitle');let url=v('vUrl');
   if(!title||!url)return toast('اكتب العنوان والرابط');
@@ -131,10 +187,10 @@ function addVid(){
   if(!/^https?:\/\/[^\s]+\.[^\s]+/i.test(url))return toast('الرابط غير صحيح');
   S.vids.push({id:uid(),title,url,sub:v('vSub')});save();render();
 }
-function delVid(id){S.vids=S.vids.filter(x=>x.id!=id);save();render()}
+function delVid(id){if(!S.owner)return;S.vids=S.vids.filter(x=>x.id!=id);save();render()}
 
-window.addEventListener('hashchange',render);
-render();
+window.addEventListener('hashchange',()=>{openC=null;render()});
+render();loadReels();
 if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 </script>
 </body>
