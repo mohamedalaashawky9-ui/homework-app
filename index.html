@@ -34,10 +34,14 @@ nav a.on{color:var(--pri);font-weight:700}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(90px + env(safe-area-inset-bottom,0px));background:var(--tx);color:var(--bg);padding:12px;border-radius:12px;text-align:center;display:none;z-index:20}
 #dlg{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;z-index:30;padding:20px}
 #dlg div{background:var(--card);border-radius:14px;padding:18px;width:100%;max-width:340px}
-#reels{height:calc(100dvh - 150px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));overflow-y:auto;scroll-snap-type:y mandatory;border-radius:12px}
-.reel{height:100%;scroll-snap-align:start;display:flex;flex-direction:column;background:#000;border-radius:12px;margin-bottom:8px;overflow:hidden}
-.reel iframe,.reel video{flex:1;width:100%;border:0;min-height:0;object-fit:contain}
-.rt{color:#fff;padding:10px;font-size:14px}
+#msgs{display:block}
+.b{display:block;width:fit-content;max-width:80%;padding:8px 10px;border-radius:12px;margin-bottom:6px;line-height:1.5;white-space:pre-wrap;word-break:break-word;background:var(--card);border:1px solid var(--bd)}
+.b span{display:block;font-size:11px;color:var(--mut);margin-top:2px}
+.b.me{margin-right:0;margin-left:auto;background:var(--pri);color:#fff;border:0}
+.b.me span{color:#e0e7ff}
+.b.ot{margin-left:0;margin-right:auto}
+#cbar{position:fixed;left:0;right:0;bottom:calc(62px + env(safe-area-inset-bottom,0px));display:flex;gap:8px;padding:8px 12px;background:var(--bg);max-width:560px;margin:0 auto;box-sizing:border-box}
+#cbar input{margin:0}#cbar button{width:auto;margin:0;padding:10px 16px}
 #dlgMsg{white-space:pre-line}
 #dlg .r{display:flex;gap:10px}#dlg button{margin:0}
 </style>
@@ -83,26 +87,35 @@ function unlock(id,cb){
   },true);
 }
 function openCourse(id){unlock(id,()=>{openC=id;render()})}
-/* الريلز بتتحمّل من ملف reels.txt (سطر لكل ريل: العنوان | الرابط) */
-let REELS=[];
-const parseReels=t=>t.split('\n').map(l=>l.trim()).filter(l=>l&&!l.startsWith('#')).map(l=>{const i=l.lastIndexOf('|');return i<0?{t:'',u:l}:{t:l.slice(0,i).trim(),u:l.slice(i+1).trim()}}).filter(r=>r.u);
-const ytId=u=>{const m=u.match(/(?:shorts\/|v=|youtu\.be\/|embed\/)([\w-]{11})/);return m?m[1]:null};
-async function loadReels(){
-  try{const r=await fetch('reels.txt?t='+Date.now(),{cache:'no-store'});
-    if(r.ok){REELS=parseReels(await r.text());try{localStorage.setItem('kidreels',JSON.stringify(REELS))}catch(e){}}}
-  catch(e){try{const x=JSON.parse(localStorage.getItem('kidreels')||'null');if(Array.isArray(x))REELS=x}catch(e2){}}
-  if((location.hash||'#home')==='#reels')render();
+/* ===== الشات (Firebase): الصق إعدادات مشروعك هنا ===== */
+const FB={apiKey:'AIzaSyB5td1pz6XNL1T_h2jpp7ljJO9JRD2y0vw',authDomain:'homework-chat-dd0bf.firebaseapp.com',projectId:'homework-chat-dd0bf',appId:'1:389816261975:web:281b13c793e25258c23212'};
+const ROOM='r-bec732cea29d620c';
+let db=null,CHAT=[];
+const loadScript=src=>new Promise((res,rej)=>{const t=document.createElement('script');t.src=src;t.onload=res;t.onerror=rej;document.head.appendChild(t)});
+const msgsRef=()=>db.collection('rooms').doc(ROOM).collection('msgs');
+async function initChat(){
+  if(!FB.projectId)return;
+  try{
+    await loadScript('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js');
+    await loadScript('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js');
+    firebase.initializeApp(FB);db=firebase.firestore();
+    msgsRef().orderBy('ts').limitToLast(200).onSnapshot(sn=>{CHAT=sn.docs.map(d=>({id:d.id,...d.data()}));drawChat()},()=>toast('تعذر الاتصال بالشات'));
+  }catch(e){toast('تعذر تحميل الشات')}
 }
-function setupReels(){
-  const c=document.getElementById('reels');if(!c)return;
-  const io=new IntersectionObserver(es=>es.forEach(e=>{
-    const el=e.target.querySelector('iframe,video');if(!el)return;
-    if(e.isIntersecting){if(!el.getAttribute('src'))el.src=el.dataset.src;if(el.tagName==='VIDEO')el.play().catch(()=>{})}
-    else{if(el.tagName==='VIDEO')el.pause();else el.removeAttribute('src')}
-  }),{root:c,threshold:.7});
-  c.querySelectorAll('.reel').forEach(r=>io.observe(r));
+async function sendMsg(){
+  const i=document.getElementById('chIn');if(!i)return;const t=i.value.trim();
+  if(!t)return;if(!db)return toast('الشات غير مفعّل بعد');
+  i.value='';
+  try{await msgsRef().add({from:S.owner?'p':'s',text:t.slice(0,1000),ts:firebase.firestore.FieldValue.serverTimestamp()})}catch(e){toast('لم يتم الإرسال')}
 }
-const TABS=[['home','🏠','الرئيسية'],['add','➕','إضافة'],['subjects','📚','المواد'],['courses','🎓','الكورسات'],['reels','🎞️','ريلز'],['videos','🎬','الفيديوهات']];
+function drawChat(){
+  const el=document.getElementById('msgs');if(!el)return;
+  if(!FB.projectId){el.innerHTML='<p class="mut">الشات لسه ما اتفعّلش، محتاج إعداد بسيط للسيرفر.</p>';return}
+  const me=S.owner?'p':'s';
+  el.innerHTML=CHAT.length?CHAT.map(m=>{const d=m.ts&&m.ts.toDate?m.ts.toDate():new Date();const hh=d.toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'});return `<div class="b ${m.from===me?'me':'ot'}">${esc(m.text)}<span>${hh}</span></div>`}).join(''):'<p class="mut">ابدأ المحادثة 👋</p>';
+  window.scrollTo(0,document.body.scrollHeight);
+}
+const TABS=[['home','🏠','الرئيسية'],['add','➕','إضافة'],['subjects','📚','المواد'],['courses','🎓','الكورسات'],['videos','🎬','الفيديوهات'],['chat','💬','الشات']];
 
 function subOpts(){return S.subjects.map(s=>`<option value="${s.id}">${s.e} ${esc(s.name)}</option>`).join('')}
 
@@ -144,11 +157,8 @@ const views={
     if(openC){const c=COURSES.find(x=>x.id==openC);
       return `<button class="x" onclick="openC=null;render()">→ رجوع</button><h1>${esc(c.title)}</h1>`+c.lessons.map((l,i)=>`<div class="card"><span>▶️</span><div class="grow"><a href="${esc(l.u)}" target="_blank" rel="noopener noreferrer" style="color:var(--pri)">${i+1}. ${esc(l.t)}</a></div></div>`).join('')}
     return `<h1>الكورسات</h1>`+COURSES.map(c=>`<div class="card" onclick="openCourse('${c.id}')"><span style="font-size:26px">${isOpen(c.id)?'🔓':'🔒'}</span><div class="grow"><div>${esc(c.title)}</div><div class="mut">${esc(c.desc)}${isOpen(c.id)?'':' · '+esc(c.price)}</div></div></div>`).join('')+ownerBtn()},
-  reels(){
-    return `<h1>ريلز 🎞️</h1>`+(REELS.length?`<div id="reels">`+REELS.map(r=>{
-      const y=ytId(r.u);
-      const pl=y?`<iframe data-src="https://www.youtube-nocookie.com/embed/${y}?autoplay=1&mute=1&loop=1&playlist=${y}&playsinline=1&rel=0" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>`:`<video data-src="${esc(r.u)}" controls playsinline loop muted preload="none"></video>`;
-      return `<div class="reel">${pl}<div class="rt">${esc(r.t)}</div></div>`}).join('')+`</div>`:'<p class="mut">لا توجد ريلز حالياً.</p>')},
+  chat(){
+    return `<h1>💬 ${S.owner?'الطالب':'ولي الأمر'}</h1><div id="msgs"></div><div id="cbar"><input id="chIn" placeholder="اكتب رسالة" onkeydown="if(event.key==='Enter')sendMsg()"><button class="pri" onclick="sendMsg()">إرسال</button></div>`},
   videos(){
     return `<h1>الفيديوهات</h1>
     ${S.vids.length?S.vids.map(x=>`<div class="card"><span style="font-size:26px">▶️</span><div class="grow"><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--pri)">${esc(x.title)}</a><div class="mut">${subName(x.sub)}</div></div>${S.owner?`<button class="x" onclick="delVid(${x.id})">🗑️</button>`:''}</div>`).join(''):'<p class="mut">لم تتم إضافة فيديوهات بعد.</p>'}
@@ -163,7 +173,7 @@ const views={
 function render(){
   const t=(location.hash||'#home').slice(1);
   const cur=views[t]?t:'home';
-  document.getElementById('app').innerHTML=views[cur]();setupReels();
+  document.getElementById('app').innerHTML=views[cur]();document.body.style.paddingBottom=cur==='chat'?'160px':'';drawChat();
   document.getElementById('nav').innerHTML=TABS.map(([k,i,l])=>`<a href="#${k}" class="${k==cur?'on':''}"><span>${i}</span>${l}</a>`).join('');
 }
 const go=t=>{location.hash=t;render()};
@@ -190,7 +200,7 @@ function addVid(){
 function delVid(id){if(!S.owner)return;S.vids=S.vids.filter(x=>x.id!=id);save();render()}
 
 window.addEventListener('hashchange',()=>{openC=null;render()});
-render();loadReels();
+render();initChat();
 if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 </script>
 </body>
