@@ -2,3 +2,4 @@
 # مثال يوتيوب شورتس:  درس الجمع | https://www.youtube.com/shorts/XXXXXXXXXXX
 # مثال ملف على الموقع:  درس الطرح | reels/subtract.mp4
 # أي سطر يبدأ بعلامة # بيتجاهله التطبيق
+Lesson 1 | lesson1.mp4
